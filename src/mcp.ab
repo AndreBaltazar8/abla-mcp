@@ -638,7 +638,7 @@ fun McpStdio.accept(chunk: string): void {
 }
 
 // Reads once; false once the client has gone.
-fun McpStdio.pump(): bool {
+trusted fun McpStdio.pump(): bool {
     val chunk = LinuxFileDescriptor(this.descriptor).read(65536)
     if (chunk.size == 0) this.ended = true
     else this.accept(chunk)
