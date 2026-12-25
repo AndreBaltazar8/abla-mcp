@@ -115,47 +115,67 @@ fun testErrors(): void {
 
 fun testOutbound(): void {
     val server = fixture()
-    val lines: array<string> = []
+    val sent = Cell(0)
     server.writer = { line: string ->
-        lines.append(line)
+        val message = parsed(line)
+        val index = sent.get()
+        if (index == 0) {
+            expectEqual(message.getString("method"), "notifications/claude/channel", "channel method")
+            expectEqual(message.get("params").getString("content"), "hello", "channel content")
+            expectEqual(message.get("params").get("meta").getString("from"), "ana", "channel meta")
+            expect(!message.has("id"), "notification has no id")
+        } else if (index == 1) {
+            expectEqual(message.get("params").getString("data"), "loud", "log data")
+        } else if (index == 2) {
+            expectEqual(message.getString("method"), "notifications/tools/list_changed", "list changed")
+        } else {
+            expectEqual(message.getString("method"), "roots/list", "outbound request")
+            expectEqual(message.getInt("id"), index - 2, "request id on the wire")
+        }
+        sent.set(index + 1)
         true
     }
     server.channel("hello", ["from"], ["ana"])
-    val channel = parsed(lines[0])
-    expectEqual(channel.getString("method"), "notifications/claude/channel", "channel method")
-    expectEqual(channel.get("params").getString("content"), "hello", "channel content")
-    expectEqual(channel.get("params").get("meta").getString("from"), "ana", "channel meta")
-    expect(!channel.has("id"), "notification has no id")
+    expectEqual(sent.get(), 1, "channel sent")
     server.handle(request(1, "logging/setLevel", "{\"level\":\"warning\"}"))
     expect(!server.log("info", "t", "quiet"), "below level dropped")
+    expectEqual(sent.get(), 1, "quiet log sent nothing")
     expect(server.log("error", "t", "loud"), "above level sent")
-    expectEqual(parsed(lines[1]).get("params").getString("data"), "loud", "log data")
+    expectEqual(sent.get(), 2, "one log sent")
     expectEqual(parsed(server.handle(request(2, "logging/setLevel", "{\"level\":\"x\"}"))).get("error").getInt("code"), mcpInvalidParams, "bad level")
     server.toolsChanged()
-    expectEqual(parsed(lines[2]).getString("method"), "notifications/tools/list_changed", "list changed")
+    expectEqual(sent.get(), 3, "one change sent")
     expectEqual(server.request("roots/list", jsonObject([], [])), 1, "first request id")
     expectEqual(server.request("roots/list", jsonObject([], [])), 2, "ids increase")
+    expectEqual(sent.get(), 5, "both requests sent")
     return
 }
 
 fun testFraming(): void {
     val server = fixture()
-    val lines: array<string> = []
+    val replies = Cell(0)
     server.writer = { line: string ->
-        lines.append(line)
+        val number = replies.get() + 1
+        val reply = parsed(line)
+        if (number <= 2) expectEqual(reply.getInt("id"), number, "order kept")
+        else expectEqual(reply.get("error").getInt("code"), mcpParseError, "malformed remainder gets a parse error")
+        replies.set(number)
         true
     }
     val stdio = mcpStdio(server)
     stdio.accept("{\"jsonrpc\":\"2.0\",\"id\":1,")
-    expectEqual(lines.size, 0, "partial message waits")
+    expectEqual(replies.get(), 0, "partial message waits")
     stdio.accept("\"method\":\"ping\"}\r\n\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n{\"a")
-    expectEqual(lines.size, 2, "two messages, blank line skipped")
-    expectEqual(parsed(lines[1]).getInt("id"), 2, "order kept")
+    expectEqual(replies.get(), 2, "two messages, blank line skipped")
     expectEqual(stdio.pending, "{\"a", "remainder kept")
-    val seen: array<string> = []
-    server.onNotification("x/y", { params: Json -> seen.append(params.getString("v")) })
+    val seen = Cell(0)
+    server.onNotification("x/y", { params: Json ->
+        expectEqual(params.getString("v"), "é", "notification handler, UTF-8 intact")
+        seen.set(seen.get() + 1)
+    })
     stdio.accept("\"\":1}\n{\"jsonrpc\":\"2.0\",\"method\":\"x/y\",\"params\":{\"v\":\"é\"}}\n")
-    expectEqual(seen[0], "é", "notification handler, UTF-8 intact")
+    expectEqual(seen.get(), 1, "one notification received")
+    expectEqual(replies.get(), 3, "notification sends no reply")
     return
 }
 
