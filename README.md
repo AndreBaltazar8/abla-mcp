@@ -16,6 +16,9 @@ so other transports can drive it.
 
 ## Import
 
+For the GitHub import, review the locked stdio helpers before granting
+`abla-mcp = ["trusted.native"]` under `[dependencyCompileCapabilities]` in your app’s `abla.toml`.
+
 ```abla
 import github("AndreBaltazar8/abla-mcp")
 ```
@@ -29,6 +32,9 @@ import "../../abla-mcp/src/mcp.ab"
 ## Example
 
 ```abla
+import github("AndreBaltazar8/abla-mcp")
+import "abla/json"
+
 fun main: int {
     val server = mcpServer("echo", "0.1.0", "Echoes text back.")
     server.tool(
@@ -46,7 +52,7 @@ array or a class field it captures instead.
 
 ## Alongside other work
 
-To serve MCP while waiting on something else, watch the stdio descriptor:
+Add `import "abla/sys/linux/net"` to poll stdin alongside another descriptor:
 
 ```abla
 val stdio = mcpStdio(server)
